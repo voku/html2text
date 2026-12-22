@@ -1,6 +1,6 @@
 # Changelog
 
-### Unreleased
+### 5.1.1 (2026-12-22)
 
 - fix empty output: if one regex failed (`pcre.backtrack_limit`), then the whole text was lost, e.g. for one element with more than 1 MB of content, for a large inline image or for some broken image tags. The regexes do not run into the limit that easily anymore, and if one still fails, the text is kept
 - fix image tags: the text between two images was lost, and the `alt` of one image was combined with the `src` of another one, because the regex did not stop at the end of the tag
