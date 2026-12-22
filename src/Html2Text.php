@@ -38,7 +38,8 @@ class Html2Text
 
     /**
      * Lists and blockquotes that are nested deeper than this are not indented any further, because every level needs
-     * to convert the text of all its inner levels again.
+     * to convert the text of all its inner levels again. (blockquotes are converted first, so blockquotes in a list
+     * have their own limit)
      */
     private const MAX_NESTING_LEVEL = 32;
 
@@ -585,12 +586,12 @@ class Html2Text
         // Run our defined tags search-and-replace with callback.
         $text = $this->replaceTagsViaCallback($text);
 
-        // Strip any other HTML tags.
+        // Strip any other HTML tags. (there should be no tags in the text, also if the regex fails)
         $text = \preg_replace(
             '/<[\/!]?\w++[^>]*+>|<!--(?:[^-]++|-(?!->))*+-->/',
             '',
             $text
-        ) ?? $text;
+        ) ?? \strip_tags($text);
 
         // Run our defined entities/characters search-and-replace.
         $text = \preg_replace(

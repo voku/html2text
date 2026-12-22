@@ -65,20 +65,28 @@ final class LargeInputTest extends \PHPUnit\Framework\TestCase
 
     public function testTextIsKeptIfRegexFails()
     {
-        $html = '<p>start ' . \str_repeat('<b>x</b> ', 500) . 'end</p>';
+        $html = '<p>start ' . \str_repeat('<b>x</b> ', 500) . '<!-- ' . \str_repeat('- ', 500) . '--> <u>end</u></p>';
 
-        $limit = (string) \ini_get('pcre.backtrack_limit');
-        \ini_set('pcre.backtrack_limit', '100');
+        // The limit is only changed for the converter, because "UTF8::clean()" uses regexes as well.
+        $html2text = new class($html) extends Html2Text {
+            protected function converter(&$text)
+            {
+                $limit = (string) \ini_get('pcre.backtrack_limit');
+                \ini_set('pcre.backtrack_limit', '100');
 
-        try {
-            $text = (new Html2Text($html))->getText();
-        } finally {
-            \ini_set('pcre.backtrack_limit', $limit);
-        }
+                try {
+                    parent::converter($text);
+                } finally {
+                    \ini_set('pcre.backtrack_limit', $limit);
+                }
+            }
+        };
+        $text = $html2text->getText();
 
         static::assertStringStartsWith('start', $text);
         static::assertStringEndsWith('end', $text);
         static::assertSame(500, \substr_count(\strtolower($text), 'x'));
+        static::assertStringNotContainsString('<', $text);
     }
 
     /**
