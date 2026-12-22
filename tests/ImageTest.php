@@ -49,6 +49,34 @@ final class ImageTest extends \PHPUnit\Framework\TestCase
                 'html'     => '<img src="shrek.jpg" alt="the ogrelord" /> Blah <i>blah</i> blah',
                 'expected' => 'Image: "the ogrelord" Blah _blah_ blah',
             ],
+            'Text between two images' => [
+                'html'     => 'one <img src="/a.jpg"> two <img src="/b.jpg" alt="An example image"> three',
+                'expected' => 'one two Image: "An example image" three',
+            ],
+            'Text between two images v2' => [
+                'html'     => 'one <img alt="An example image"> two <img src="http://example.com/b.jpg"> three',
+                'expected' => 'one two three',
+            ],
+            'Two images with alt tag' => [
+                'html'     => '<img src="http://example.com/a.jpg" alt="A"> and <img alt="B" src="http://example.com/b.jpg">',
+                'expected' => 'Image: "A" [http://example.com/a.jpg] and Image: "B" [http://example.com/b.jpg]',
+            ],
+            'Text that looks like an attribute' => [
+                'html'     => '<img src="http://example.com/a.jpg"> Use alt="foo" for every image',
+                'expected' => 'Use alt="foo" for every image',
+            ],
+            'With ">" in the attributes' => [
+                'html'     => '<img title="a &gt; b" src="http://example.com/a.jpg" class=\'c > d\' alt="e > f" data-foo="g > h"> text',
+                'expected' => 'Image: "e > f" [http://example.com/a.jpg] text',
+            ],
+            'Attribute name in another attribute' => [
+                'html'     => '<img title="alt=" src="http://example.com/a.jpg" alt="An example image">',
+                'expected' => 'Image: "An example image" [http://example.com/a.jpg]',
+            ],
+            'Quotes that are not closed' => [
+                'html'     => 'one <img ' . \str_repeat('alt="', 200) . '> two ' . \str_repeat('src="', 200) . ' three',
+                'expected' => 'one two ' . \str_repeat('src="', 200) . ' three',
+            ],
         ];
     }
 
@@ -69,6 +97,13 @@ final class ImageTest extends \PHPUnit\Framework\TestCase
         $html->setPrefixForImages('Bild: ');
 
         static::assertSame("Bild: \"This is our cool logo\"\nBild: \"This is our cool logo\"", $html->getText());
+    }
+
+    public function testManyImagesWithoutAltTag()
+    {
+        $html = new Html2Text('<h1>Gallery</h1>' . \str_repeat('<a href="#"><img src="/a.jpg" width="100"></a>', 1000) . '<p>The end</p>');
+
+        static::assertSame("GALLERY\n\nThe end", $html->getText());
     }
 
     /**

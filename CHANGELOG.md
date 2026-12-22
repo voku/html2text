@@ -1,5 +1,12 @@
 # Changelog
 
+### Unreleased
+
+- fix empty output: if one regex failed (`pcre.backtrack_limit`), then the whole text was lost, e.g. for one element with more than 1 MB of content, for a large inline image or for some broken image tags. The regexes do not run into the limit that easily anymore, and if one still fails, the text is kept
+- fix image tags: the text between two images was lost, and the `alt` of one image was combined with the `src` of another one, because the regex did not stop at the end of the tag
+- fix the run time and the memory usage for nested lists and blockquotes, e.g. 1000 nested lists took 4.5 seconds and 280 MB. Levels below the 32nd are not indented any further, but their text is always there (with 200 levels, text was lost)
+- fix the internal placeholder for spaces, it was visible in the output for some broken HTML
+
 ### 5.1.0 (2026-12-17)
 
 - allow "voku/portable-utf8" `^7.0` next to `^6.x` (7.0 requires "voku/portable-ascii" `^3.0`); the tests pass with both

@@ -37,6 +37,38 @@ class Html2Text
     const OPTION_NONE = 'optionNone';
 
     /**
+     * Lists and blockquotes that are nested deeper than this are not indented any further, because every level needs
+     * to convert the text of all its inner levels again. (blockquotes are converted first, so blockquotes in a list
+     * have their own limit)
+     */
+    private const MAX_NESTING_LEVEL = 32;
+
+    /**
+     * Placeholder for "&nbsp;" and for every space of an indentation, it is only one byte because nested lists and
+     * blockquotes contain a lot of them. (UTF8::clean() removes this character from the input)
+     */
+    private const SPACE_PLACEHOLDER = "\x1F";
+
+    /**
+     * Regex: everything (in one line) up to the closing tag of the current element.
+     *
+     * This is the same as ".*?", but it does not count against "pcre.backtrack_limit" for every single character.
+     */
+    private const REGEX_VALUE = '(?:[^<\n]++|<(?!\/\g{element}>))*+';
+
+    /**
+     * Regex: one part of the attributes of a tag, a quoted value can contain ">".
+     */
+    private const REGEX_ATTRIBUTE_PART = '(?:[^>=\n]|=(?:[ ]*(?:"[^"\n]*+"|\'[^\'\n]*+\'))?+)';
+
+    /**
+     * Regex: the "alt"- and the "src"-attribute of a tag.
+     */
+    private const REGEX_ALT = '(?:(?!alt=["\'])' . self::REGEX_ATTRIBUTE_PART . ')*+alt=["\'](?<alt>[^"\'\n]*+)["\']';
+
+    private const REGEX_SRC = '(?:(?!src=["\'])' . self::REGEX_ATTRIBUTE_PART . ')*+src=["\'](?<src>[^"\'\n]*+)["\']';
+
+    /**
      * Contains the HTML content to convert.
      *
      * @var string
@@ -53,7 +85,7 @@ class Html2Text
     /**
      * List of preg* regular expression patterns to search / replace.
      *
-     * @var array
+     * @var array<string, string>
      */
     protected static $searchReplaceArray = [
         // Windows carriage return
@@ -63,11 +95,11 @@ class Html2Text
         // Newlines and tabs
         "/[\n\t]+/"                                      => ' ',
         // <head> and </head>
-        '/<head(?: [^>]*)?>.*?<\/head>/i'                => '',
+        '/<(?<element>head)(?: [^>]*)?>' . self::REGEX_VALUE . '<\/head>/i' => '',
         // <script>s -- which strip_tags supposedly has problems with
-        '/<script(?: [^>]*)?>.*?<\/script>/i'            => '',
+        '/<(?<element>script)(?: [^>]*)?>' . self::REGEX_VALUE . '<\/script>/i' => '',
         // <style>s -- which strip_tags supposedly has problems with
-        '/<style(?: [^>]*)?>.*?<\/style>/i'              => '',
+        '/<(?<element>style)(?: [^>]*)?>' . self::REGEX_VALUE . '<\/style>/i' => '',
         // <div>
         '/<div(?: [^>]*)?>/i'                            => "<div>\n",
         // <table> and </table>
@@ -75,56 +107,56 @@ class Html2Text
         // <tr> and </tr>
         '/(<tr(?: [^>]*)?>|<\/tr>)/i'                    => "\n",
         // <span class="_html2text_ignore">...</span>
-        '/<span class="_html2text_ignore">.+?<\/span>/i' => '',
+        '/<(?<element>span) class="_html2text_ignore">.' . self::REGEX_VALUE . '<\/span>/i' => '',
     ];
 
     /**
      * List of preg* regular expression patterns to search for
      * and replace using callback function.
      *
-     * @var array
+     * @var string[]
      */
     protected static $callbackSearch = [
         // <h1> / <h2> / <h3> / <h4> / <h5> / <h6> and </h1> / </h2> / </h3> / </h4> / </h5> / </h6>
-        '/<(?<element>h[123456])(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>h[123456])(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <p> and </p> with surrounding whitespace.
-        '/[ ]*<(?<element>p)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>[ ]*/si',
+        '/[ ]*<(?<element>p)(?: [^>]*)?>(?<value>(?:[^<]++|<(?!\/p>))*+)<\/\g{element}>[ ]*/i',
         // <li> and </li>
-        '/<(?<element>li)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>li)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <li>
         '/<(?<element>li)(?: [^>]*)?>/i',
         // <hr>
         '/<(?<element>hr)(?: [^>]*)?>/i',
         // <b> and </b>
-        '/<(?<element>b)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>b)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <strong> and </strong>
-        '/<(?<element>strong)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>strong)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <dt> and </dt>
-        '/<(?<element>dt)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>dt)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <dd> and </dd>
-        '/<(?<element>dd)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>dd)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <th> and </th>
-        '/<(?<element>th)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>th)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <td> and </td>
-        '/<(?<element>td)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>td)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <a href=""> and </a>
-        '/<(?<element>a) [^>]*href=("|\')([^"\']+)\2([^>]*)>(.*?)<\/\g{element}>/i',
+        '/<(?<element>a) [^>]*href=("|\')([^"\']+)\2([^>]*)>(' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <i> and </i>
-        '/<(?<element>i)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>i)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <em> and </em>
-        '/<(?<element>em)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>em)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <ins> and </ins>
-        '/<(?<element>ins)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>ins)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <del> and </del>
-        '/<(?<element>del)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>del)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <code> and </code>
-        '/<(?<element>code)(?: [^>]*)?>(?<value>.*?)<\/\g{element}>/i',
+        '/<(?<element>code)(?: [^>]*)?>(?<value>' . self::REGEX_VALUE . ')<\/\g{element}>/i',
         // <br> with leading whitespace after the newline.
         '/<(?<element>br)[^>]*>[ ]*/i',
         // <img alt="" src="">
-        '/<(?<element>img)(?:.*?)alt=["|\'](?<alt>.*?)["|\'](?:.*?)src=["|\'](?<src>.*?)["|\'](?:.*?)>/i',
+        '/<(?<element>img)' . self::REGEX_ALT . self::REGEX_SRC . self::REGEX_ATTRIBUTE_PART . '*+>/i',
         // <img src="" alt="">
-        '/<(?<element>img)(?:.*?)src=["|\'](?<src>.*?)["|\'](?:.*?)alt=["|\'](?<alt>.*?)["|\'](?:.*?)>/i',
+        '/<(?<element>img)' . self::REGEX_SRC . self::REGEX_ALT . self::REGEX_ATTRIBUTE_PART . '*+>/i',
     ];
 
     /**
@@ -138,7 +170,7 @@ class Html2Text
         // m-dash in win-1252
         '/&#151;/'  => '—',
         // runs of spaces, post-handling
-        '/&nbsp;/i' => '|+|_html2text_space|+|',
+        '/&nbsp;/i' => self::SPACE_PLACEHOLDER,
         // convert more spaces into one space
         '/[ ]{2,}/' => ' ',
     ];
@@ -190,6 +222,13 @@ class Html2Text
      * @see $html, $text
      */
     protected $converted = false;
+
+    /**
+     * The number of lists and blockquotes around the content that is currently converted.
+     *
+     * @var int
+     */
+    private $nestingLevel = 0;
 
     /**
      * Contains URL addresses from links to be rendered in plain text.
@@ -444,6 +483,7 @@ class Html2Text
     protected function convert()
     {
         $this->linkList = [];
+        $this->nestingLevel = 0;
 
         $endSearchReplaceArrayKeys = \array_keys($this->endSearchReplaceArray);
         $endSearchReplaceArrayValues = \array_values($this->endSearchReplaceArray);
@@ -474,7 +514,7 @@ class Html2Text
         $text = \implode("\n", $textArray);
 
         // Convert "space"-replacer into space.
-        $text = \str_replace('|+|_html2text_space|+|', ' ', $text);
+        $text = \str_replace(self::SPACE_PLACEHOLDER, ' ', $text);
 
         // Remove some extra spaces.
         $endSearchReplaceArrayKeys[] = '# +$#m';
@@ -485,11 +525,11 @@ class Html2Text
         $endSearchReplaceArrayValues[] = "\n\n";
 
         // Replace some placeholder at the end.
-        $text = (string)\preg_replace(
+        $text = \preg_replace(
             $endSearchReplaceArrayKeys,
             $endSearchReplaceArrayValues,
             $text
-        );
+        ) ?? $text;
 
         // If max length of line is defined, then use "wordwrap".
         if ($this->options['width'] > 0) {
@@ -510,15 +550,6 @@ class Html2Text
      */
     protected function converter(&$text)
     {
-        static $searchReplaceArrayKeys = null;
-        static $searchReplaceArrayValues = null;
-        if ($searchReplaceArrayKeys === null) {
-            $searchReplaceArrayKeys = \array_keys(self::$searchReplaceArray);
-        }
-        if ($searchReplaceArrayValues === null) {
-            $searchReplaceArrayValues = \array_values(self::$searchReplaceArray);
-        }
-
         static $helperSearchReplaceArrayKeys = null;
         static $helperSearchReplaceArrayValues = null;
         if ($helperSearchReplaceArrayKeys === null) {
@@ -537,8 +568,10 @@ class Html2Text
         // Convert <PRE> tags.
         $this->convertPre($text);
 
+        // (from here on: keep the text, if a regex fails e.g. because of "pcre.backtrack_limit")
+
         // Collapse space between tags to avoid left over whitespace.
-        $text = (string) \preg_replace('/>\s+</', '><', $text);
+        $text = \preg_replace('/>\s+</', '><', $text) ?? $text;
 
         // Convert special-chars like "&#39;" into plain-chars like "'".
         if ($this->options['do_extra_html_decode'] === true) {
@@ -546,32 +579,26 @@ class Html2Text
         }
 
         // Run our defined tags search-and-replace.
-        $text = (string) \preg_replace(
-            $searchReplaceArrayKeys,
-            $searchReplaceArrayValues,
-            $text
-        );
+        foreach (self::$searchReplaceArray as $search => $replace) {
+            $text = \preg_replace($search, $replace, $text) ?? $text;
+        }
 
         // Run our defined tags search-and-replace with callback.
-        $text = (string) \preg_replace_callback(
-            self::$callbackSearch,
-            [$this, 'pregCallback'],
-            $text
-        );
+        $text = $this->replaceTagsViaCallback($text);
 
-        // Strip any other HTML tags.
-        $text = (string) \preg_replace(
-            '/<[\/!]?\w+[^>]*>|<!--.*?-->/s',
+        // Strip any other HTML tags. (there should be no tags in the text, also if the regex fails)
+        $text = \preg_replace(
+            '/<[\/!]?\w++[^>]*+>|<!--(?:[^-]++|-(?!->))*+-->/',
             '',
             $text
-        );
+        ) ?? \strip_tags($text);
 
         // Run our defined entities/characters search-and-replace.
-        $text = (string) \preg_replace(
+        $text = \preg_replace(
             $helperSearchReplaceArrayKeys,
             $helperSearchReplaceArrayValues,
             $text
-        );
+        ) ?? $text;
 
         // Replace known html entities + UTF-8 codepoints.
         $text = UTF8::html_entity_decode($text);
@@ -580,7 +607,7 @@ class Html2Text
         // e.g.: can be produced by e.g. P tag on the beginning or at the ending
         $text = \trim(
             // Normalise empty lines.
-            (string) \preg_replace("/\n\s+\n|[\n]{3,}/", "\n\n", $text)
+            \preg_replace("/\n\s+\n|[\n]{3,}/", "\n\n", $text) ?? $text
         );
     }
 
@@ -596,68 +623,76 @@ class Html2Text
      */
     private function convertNested(&$text, string $tag, string $find, string $replace)
     {
-        if (\preg_match_all('/<\/*' . $tag . '[^>]*>/i', $text, $matches, \PREG_OFFSET_CAPTURE)) {
-            // init
-            $originalText = $text;
-            $start = 0;
-            $taglen = 0;
-            $level = 0;
-            $diff = 0;
+        $regex = '/<\/*' . $tag . '[^>]*>/i';
 
-            foreach ($matches[0] as $m) {
-                // Convert preg offsets from bytes to characters.
-                $m[1] = UTF8::strlen(\substr($originalText, 0, $m[1]));
+        if ($this->nestingLevel >= self::MAX_NESTING_LEVEL) {
+            $text = \preg_replace($regex, '<br>', $text) ?? $text;
 
-                if ($m[0][0] === '<' && $m[0][1] === '/') {
-                    --$level;
+            return;
+        }
 
-                    if ($level < 0) {
-                        // malformed HTML: go to next tag
-                        $level = 0;
-                    } elseif ($level > 0) {
-                        // skip inner tag
-                    } else {
-                        $end = $m[1];
+        if (!\preg_match_all($regex, $text, $matches, \PREG_OFFSET_CAPTURE)) {
+            return;
+        }
 
-                        $len = $end - $taglen - $start;
+        // Find the outermost tags, all offsets are in bytes.
+        $blocks = [];
+        $level = 0;
+        $start = 0;
+        $bodyStart = 0;
+        foreach ($matches[0] as $m) {
+            if ($m[0][1] !== '/') {
+                if ($level === 0) {
+                    $start = $m[1];
+                    $bodyStart = $m[1] + \strlen($m[0]);
+                }
 
-                        // get tag content
-                        $body = UTF8::substr($text, $start + $taglen - $diff, $len);
+                ++$level;
+            } elseif ($level > 0) {
+                // (a closing tag without an opening tag is malformed HTML: go to next tag)
+                --$level;
 
-                        // set text width
-                        $pWidth = $this->options['width'];
-                        if ($this->options['width'] > 0) {
-                            $this->options['width'] -= 2;
-                        }
-
-                        // convert tag content
-                        $this->converter($body);
-
-                        // add citation markers
-                        $body = \preg_replace($find, $replace, $body);
-
-                        // create PRE block
-                        $body = '<pre>' . (string)UTF8::htmlspecialchars($body) . '</pre>';
-
-                        // re-set text width
-                        $this->options['width'] = $pWidth;
-
-                        // replace content
-                        $text = UTF8::substr($text, 0, $start - $diff) . $body . UTF8::substr($text, $end + UTF8::strlen($m[0]) - $diff);
-
-                        $diff += $len + $taglen + UTF8::strlen($m[0]) - UTF8::strlen($body);
-                        unset($body);
-                    }
-                } else {
-                    if ($level == 0) {
-                        $start = $m[1];
-
-                        $taglen = UTF8::strlen($m[0]);
-                    }
-                    ++$level;
+                if ($level === 0) {
+                    $blocks[] = [$start, $bodyStart, $m[1], $m[1] + \strlen($m[0])];
                 }
             }
         }
+
+        // free the memory, before the inner tags are converted
+        unset($matches, $m);
+
+        $result = '';
+        $position = 0;
+        foreach ($blocks as list($start, $bodyStart, $bodyEnd, $end)) {
+            // get tag content
+            $body = \substr($text, $bodyStart, $bodyEnd - $bodyStart);
+
+            // set text width
+            $pWidth = $this->options['width'];
+            if ($this->options['width'] > 0) {
+                $this->options['width'] -= 2;
+            }
+
+            // convert tag content
+            ++$this->nestingLevel;
+            $this->converter($body);
+            --$this->nestingLevel;
+
+            // add citation markers
+            $body = \preg_replace($find, $replace, $body) ?? $body;
+
+            // create PRE block
+            $body = '<pre>' . (string)UTF8::htmlspecialchars($body) . '</pre>';
+
+            // re-set text width
+            $this->options['width'] = $pWidth;
+
+            // replace content
+            $result .= \substr($text, $position, $start - $position) . $body;
+            $position = $end;
+        }
+
+        $text = $result . \substr($text, $position);
     }
 
     /**
@@ -702,7 +737,7 @@ class Html2Text
         }
 
         // Get the content of PRE element.
-        while (\preg_match('/<pre[^>]*>(.*)<\/pre>/ismU', $text, $matches)) {
+        while (\preg_match('/<pre[^>]*+>((?:[^<]++|<(?!\/pre>))*+)<\/pre>/i', $text, $matches)) {
             // Replace br tags with newlines to prevent the search-and-replace callback from killing whitespace.
             $this->preContent = (string)\preg_replace('/(<br(?: [^>]*)?>)/i', "\n", $matches[1]);
 
@@ -710,11 +745,7 @@ class Html2Text
             $this->preContent = $this->convertElement('<pre>' . $this->preContent . '</pre>', 'pre');
 
             // Run our defined tags search-and-replace with callback.
-            $this->preContent = (string)\preg_replace_callback(
-                self::$callbackSearch,
-                [$this, 'pregCallback'],
-                $this->preContent
-            );
+            $this->preContent = $this->replaceTagsViaCallback($this->preContent);
 
             // convert the content
             $this->preContent = \sprintf(
@@ -728,6 +759,22 @@ class Html2Text
             // free some memory
             $this->preContent = '';
         }
+    }
+
+    /**
+     * Run our defined tags search-and-replace with callback. (keep the text, if a regex fails)
+     *
+     * @param string $text
+     *
+     * @return string
+     */
+    private function replaceTagsViaCallback(string $text): string
+    {
+        foreach (self::$callbackSearch as $search) {
+            $text = \preg_replace_callback($search, [$this, 'pregCallback'], $text) ?? $text;
+        }
+
+        return $text;
     }
 
     /**
